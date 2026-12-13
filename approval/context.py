@@ -140,6 +140,28 @@ def is_api_turn_without_approver() -> bool:
     exec_ctx = api_execution.get() or {}
     if exec_ctx.get("durable_approvals"):
         return False
+    # #159303: a client that watched this admission stays its approver — the watch mark lives from the
+    # admission's commit to its execution end (a disconnected streamer's turn keeps running, and an exact
+    # retry can rejoin and answer), and a background child of a watched turn runs under a lease whose
+    # parent had a client (the browser_exec stranded-child rules own that decision). Neither is "nobody".
+    admission_id = exec_ctx.get("admission_id")
+    if admission_id:
+        try:
+            from gateway import session_api_turn  # health: allow PLC0415 -- the canonical API session stack is a gateway process's; a CLI never needs it
+        except ImportError:
+            session_api_turn = None
+        if session_api_turn is not None:
+            with session_api_turn._watched_admissions_lock:
+                if admission_id in session_api_turn._watched_admissions:
+                    return False
+    try:
+        from approval import notify_lease  # health: allow PLC0415 -- notify_lease pulls the gateway notifier stack; keep it out of CLI-startup imports
+    except ImportError:
+        notify_lease = None
+    if notify_lease is not None:
+        lease = notify_lease.current(get_current_session_key())
+        if lease is not None and lease.had_client:
+            return False
     live = exec_ctx.get("live")
     if live is None:
         return False

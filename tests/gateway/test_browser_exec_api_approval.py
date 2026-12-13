@@ -57,11 +57,20 @@ async def _run_api_turn(api, owner, watched, run):
         return "ok"
 
     owner.runner._handle_message = handle
+    claimed = claim(owner, ref, row)
+    live = owner.sessions[ref.session_id]
+    with live.event_stream.lock:
+        # The drain's ``_stamp_claim`` marks the executing admission on the stream before the turn runs;
+        # ``approval_context.is_api_turn_without_approver`` (main, #166970) reads that stamp, so a raw
+        # claimed row without it looks like a turn nobody's observer matches.
+        live.event_stream.execution = {'authority_epoch': owner.epoch, 'execution_generation': claimed['generation'],
+                                       'admission_id': claimed['admission_id']}
+        owner.executing[ref.session_id] = claimed['generation']
     if watched == "disconnected":
         with observe_api_controls(admitted, lambda *a: None):
             pass
     with observe_api_controls(admitted, lambda *a: None) if watched is True else nullcontext():
-        assert await execute_admission(owner, ref, claim(owner, ref, row)) == "ok"
+        assert await execute_admission(owner, ref, claimed) == "ok"
     return route
 
 

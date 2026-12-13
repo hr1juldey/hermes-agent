@@ -16,7 +16,6 @@ import logging
 import os
 import re
 import signal
-import tempfile
 import subprocess
 import sys
 import tempfile
